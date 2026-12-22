@@ -1,0 +1,1164 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>АгроGPS Моніторинг — Контури полів (KML) та Онлайн</title>
+
+  <!-- Leaflet CSS та JS для карти -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+  <!-- MQTT.js для миттєвої передачі даних без реєстрації -->
+  <script src="https://unpkg.com/mqtt@5.5.0/dist/mqtt.min.js"></script>
+
+  <style>
+    :root {
+      --bg-dark: #0f172a;
+      --panel-bg: #1e293b;
+      --card-bg: #334155;
+      --accent: #22c55e;
+      --accent-hover: #16a34a;
+      --danger: #ef4444;
+      --warning: #f59e0b;
+      --info: #3b82f6;
+      --text-main: #f8fafc;
+      --text-muted: #94a3b8;
+      --border: #475569;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+
+    body {
+      background-color: var(--bg-dark);
+      color: var(--text-main);
+      display: flex;
+      flex-direction: column;
+      height: 100vh;
+      overflow: hidden;
+    }
+
+    header {
+      background: var(--panel-bg);
+      padding: 10px 16px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      border-bottom: 1px solid var(--border);
+      z-index: 1000;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 700;
+      font-size: 1.1rem;
+    }
+
+    .status-badge {
+      font-size: 0.78rem;
+      padding: 4px 10px;
+      border-radius: 20px;
+      font-weight: 600;
+      background: var(--card-bg);
+      color: var(--text-muted);
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .status-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--text-muted);
+    }
+
+    .status-online .status-dot {
+      background: var(--accent);
+      box-shadow: 0 0 8px var(--accent);
+    }
+    .status-online {
+      color: var(--accent);
+      border: 1px solid rgba(34, 197, 94, 0.3);
+    }
+
+    .status-demo .status-dot {
+      background: var(--warning);
+    }
+    .status-demo {
+      color: var(--warning);
+      border: 1px solid rgba(245, 158, 11, 0.3);
+    }
+
+    .mode-tabs {
+      display: flex;
+      background: var(--bg-dark);
+      padding: 4px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+    }
+
+    .mode-btn {
+      background: transparent;
+      border: none;
+      color: var(--text-muted);
+      padding: 7px 14px;
+      border-radius: 7px;
+      font-size: 0.85rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: 0.2s;
+    }
+
+    .mode-btn.active {
+      background: var(--info);
+      color: #fff;
+    }
+
+    .main-layout {
+      display: flex;
+      flex: 1;
+      overflow: hidden;
+      position: relative;
+    }
+
+    .sidebar {
+      width: 350px;
+      background: var(--panel-bg);
+      border-right: 1px solid var(--border);
+      padding: 14px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      z-index: 999;
+    }
+
+    .section-card {
+      background: var(--bg-dark);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px;
+    }
+
+    .section-title {
+      font-size: 0.78rem;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+      color: var(--text-muted);
+      margin-bottom: 10px;
+      font-weight: 700;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    .metrics-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+
+    .metric-box {
+      background: var(--panel-bg);
+      padding: 10px;
+      border-radius: 8px;
+      border: 1px solid rgba(255, 255, 255, 0.06);
+    }
+
+    .metric-label {
+      font-size: 0.75rem;
+      color: var(--text-muted);
+      margin-bottom: 4px;
+    }
+
+    .metric-value {
+      font-size: 1.35rem;
+      font-weight: 800;
+      color: var(--text-main);
+    }
+
+    .metric-unit {
+      font-size: 0.8rem;
+      font-weight: 500;
+      color: var(--text-muted);
+    }
+
+    .metric-highlight {
+      color: var(--accent);
+    }
+
+    .width-control {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .width-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    input[type="range"] {
+      flex: 1;
+      accent-color: var(--accent);
+      cursor: pointer;
+    }
+
+    input[type="number"],
+    input[type="text"] {
+      background: var(--panel-bg);
+      border: 1px solid var(--border);
+      color: var(--text-main);
+      padding: 7px 10px;
+      border-radius: 6px;
+      font-size: 0.9rem;
+    }
+
+    .width-num {
+      width: 78px;
+      text-align: center;
+      font-weight: 700;
+    }
+
+    .presets {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+    }
+
+    .preset-chip {
+      background: var(--panel-bg);
+      border: 1px solid var(--border);
+      color: var(--text-muted);
+      font-size: 0.75rem;
+      padding: 4px 8px;
+      border-radius: 6px;
+      cursor: pointer;
+    }
+
+    .preset-chip:hover {
+      border-color: var(--accent);
+      color: var(--text-main);
+    }
+
+    .btn {
+      width: 100%;
+      padding: 10px;
+      border: none;
+      border-radius: 8px;
+      font-weight: 700;
+      font-size: 0.88rem;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      transition: 0.15s;
+    }
+
+    .btn-start {
+      background: var(--accent);
+      color: #052e16;
+    }
+    .btn-start:hover {
+      background: var(--accent-hover);
+    }
+
+    .btn-stop {
+      background: var(--danger);
+      color: #fff;
+    }
+
+    .btn-secondary {
+      background: var(--card-bg);
+      color: var(--text-main);
+    }
+    .btn-secondary:hover {
+      background: #475569;
+    }
+
+    .btn-info {
+      background: var(--info);
+      color: #fff;
+    }
+    .btn-info:hover {
+      background: #2563eb;
+    }
+
+    .btn-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+      margin-top: 8px;
+    }
+
+    .channel-row {
+      display: flex;
+      gap: 6px;
+    }
+
+    .channel-row input {
+      flex: 1;
+      font-weight: 600;
+      color: #38bdf8;
+    }
+
+    .channel-row button {
+      padding: 0 12px;
+      border-radius: 6px;
+      border: none;
+      background: var(--info);
+      color: #fff;
+      font-weight: 700;
+      cursor: pointer;
+    }
+
+    /* Список завантажених KML полів */
+    .kml-list {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      margin-top: 8px;
+      max-height: 140px;
+      overflow-y: auto;
+    }
+
+    .kml-item {
+      background: var(--panel-bg);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 6px 8px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 0.82rem;
+    }
+
+    .kml-item-info {
+      display: flex;
+      flex-direction: column;
+      cursor: pointer;
+      flex: 1;
+    }
+
+    .kml-item-name {
+      font-weight: 700;
+      color: #facc15;
+    }
+
+    .kml-item-area {
+      font-size: 0.74rem;
+      color: var(--text-muted);
+    }
+
+    .kml-del-btn {
+      background: transparent;
+      border: none;
+      color: var(--danger);
+      font-size: 1rem;
+      cursor: pointer;
+      padding: 2px 6px;
+    }
+
+    #map {
+      flex: 1;
+      height: 100%;
+      width: 100%;
+      background: #0b1120;
+    }
+
+    .info-text {
+      font-size: 0.8rem;
+      color: var(--text-muted);
+      line-height: 1.4;
+    }
+
+    .field-group {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      margin-bottom: 10px;
+    }
+
+    .field-group label {
+      font-size: 0.8rem;
+      color: var(--text-muted);
+    }
+
+    .field-tooltip {
+      background: rgba(15, 23, 42, 0.9);
+      border: 1px solid #facc15;
+      color: #facc15;
+      font-weight: 700;
+      font-size: 0.78rem;
+      padding: 3px 7px;
+      border-radius: 5px;
+    }
+
+    @media (max-width: 820px) {
+      .main-layout {
+        flex-direction: column-reverse;
+      }
+      .sidebar {
+        width: 100%;
+        height: 52vh;
+        border-right: none;
+        border-top: 1px solid var(--border);
+      }
+      #map {
+        height: 48vh;
+      }
+    }
+  </style>
+</head>
+<body>
+
+  <header>
+    <div class="brand">
+      <span>🚜 АгроGPS</span>
+      <span id="connStatus" class="status-badge">
+        <span class="status-dot"></span>
+        <span id="connText">Підключення...</span>
+      </span>
+    </div>
+
+    <div class="mode-tabs">
+      <button class="mode-btn active" id="tabDispatcher" onclick="switchMode('dispatcher')">📡 Диспетчер</button>
+      <button class="mode-btn" id="tabTractor" onclick="switchMode('tractor')">🚜 Трактор (GPS)</button>
+    </div>
+  </header>
+
+  <div class="main-layout">
+    <aside class="sidebar">
+
+      <!-- Секретний канал зв'язку -->
+      <div class="section-card">
+        <div class="section-title">Канал зв'язку (однаковий на обох пристроях)</div>
+        <div class="channel-row">
+          <input type="text" id="channelInput" value="agro-kobelyaky-82" placeholder="Наприклад: agro-ferma-1" />
+          <button onclick="applyChannel()">ОК</button>
+        </div>
+      </div>
+
+      <!-- Показники роботи -->
+      <div class="section-card">
+        <div class="section-title">Показники роботи в реальному часі</div>
+        <div class="metrics-grid">
+          <div class="metric-box">
+            <div class="metric-label">Швидкість</div>
+            <div class="metric-value"><span id="valSpeed">0.0</span> <span class="metric-unit">км/год</span></div>
+          </div>
+          <div class="metric-box">
+            <div class="metric-label">Оброблено площі</div>
+            <div class="metric-value metric-highlight"><span id="valArea">0.00</span> <span class="metric-unit">га</span></div>
+          </div>
+          <div class="metric-box">
+            <div class="metric-label">Пройдений шлях</div>
+            <div class="metric-value"><span id="valDist">0.00</span> <span class="metric-unit">км</span></div>
+          </div>
+          <div class="metric-box">
+            <div class="metric-label">Точність GPS</div>
+            <div class="metric-value"><span id="valAcc">—</span> <span class="metric-unit">м</span></div>
+          </div>
+        </div>
+        <div class="info-text" style="margin-top: 8px;" id="lastUpdateText">
+          Очікування координат...
+        </div>
+      </div>
+
+      <!-- Контури полів (KML) -->
+      <div class="section-card">
+        <div class="section-title">
+          <span>Контури полів (KML)</span>
+          <span id="totalKmlAreaBadge" style="color: #facc15;">0.00 га</span>
+        </div>
+        <input type="file" id="kmlFileInput" accept=".kml,.xml" multiple style="display: none;" onchange="handleKmlUpload(event)" />
+        <button class="btn btn-info" onclick="document.getElementById('kmlFileInput').click()">📂 Завантажити KML з ColDonAgro</button>
+        <div class="kml-list" id="kmlFieldsList"></div>
+        <div class="info-text" style="margin-top: 6px;" id="kmlHint">
+          Завантажте один або кілька .kml файлів — контури з'являться на карті з розрахунком площі та збережуться у браузері.
+        </div>
+      </div>
+
+      <!-- Ширина захвату (1 - 30 м) -->
+      <div class="section-card">
+        <div class="section-title">Ширина захвату агрегату (1 – 30 м)</div>
+        <div class="width-control">
+          <div class="width-row">
+            <input type="range" id="widthSlider" min="1" max="30" step="0.1" value="6.0" oninput="updateWidth(this.value)" />
+            <input type="number" id="widthInput" class="width-num" min="1" max="30" step="0.1" value="6.0" onchange="updateWidth(this.value)" />
+            <span style="font-weight: 700;">м</span>
+          </div>
+          <div class="presets">
+            <button class="preset-chip" onclick="updateWidth(3.0)">3 м (Плуг)</button>
+            <button class="preset-chip" onclick="updateWidth(5.6)">5.6 м (Сівалка)</button>
+            <button class="preset-chip" onclick="updateWidth(8.0)">8 м (Культив.)</button>
+            <button class="preset-chip" onclick="updateWidth(18.0)">18 м (Обприск.)</button>
+            <button class="preset-chip" onclick="updateWidth(24.0)">24 м</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Керування трактором -->
+      <div class="section-card" id="tractorControls" style="display: none;">
+        <div class="section-title">Передача GPS з планшета</div>
+        <div class="field-group">
+          <label for="tractorName">Назва техніки:</label>
+          <input type="text" id="tractorName" value="МТЗ-82" />
+        </div>
+        <button class="btn btn-start" id="btnToggleGps" onclick="toggleGpsTracking()">▶ Почати передачу GPS</button>
+        <div class="info-text" style="margin-top: 8px;">
+          💡 Використовується вбудований GPS планшета Samsung. Додаток ColDonAgro може працювати паралельно зі своєю антеною Novator Pro.
+        </div>
+      </div>
+
+      <!-- Панель диспетчера -->
+      <div class="section-card" id="dispatcherControls">
+        <div class="section-title">Панель диспетчера</div>
+        <button class="btn btn-secondary" id="btnSim" onclick="toggleSimulation()">🧪 Запустити тест руху по полю</button>
+        <div class="btn-row">
+          <button class="btn btn-secondary" onclick="centerOnTractor()">🎯 На трактор</button>
+          <button class="btn btn-secondary" onclick="resetTrack()">🗑 Очистити трек</button>
+        </div>
+        <button class="btn btn-secondary" style="margin-top: 8px;" onclick="exportReport()">📥 Завантажити звіт (CSV)</button>
+      </div>
+
+    </aside>
+
+    <div id="map"></div>
+  </div>
+
+  <script>
+    // ==========================================
+    // 1. НАЛАШТУВАННЯ MQTT (БЕЗ РЕЄСТРАЦІЇ)
+    // ==========================================
+    const BROKER_URL = 'wss://broker.emqx.io:8084/mqtt';
+    let mqttClient = null;
+    let isMqttConnected = false;
+    let currentChannel = localStorage.getItem('agro_mqtt_channel') || 'agro-kobelyaky-82';
+
+    // ==========================================
+    // 2. СТАН ДОДАТКУ
+    // ==========================================
+    let currentMode = 'dispatcher';
+    let implementWidth = 6.0;
+    let trackPoints = [];
+    let totalDistanceMeters = 0;
+    let watchId = null;
+    let simInterval = null;
+    let wakeLock = null;
+
+    // Збережені KML поля [{id, name, areaHa, type, coords}]
+    let savedFields = [];
+    let kmlLayersGroup = null;
+
+    // ==========================================
+    // 3. ІНІЦІАЛІЗАЦІЯ КАРТИ
+    // ==========================================
+    const defaultCenter = [49.1465, 34.1985];
+    const map = L.map('map', { zoomControl: true }).setView(defaultCenter, 15);
+
+    const satelliteLayer = L.tileLayer(
+      'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+      { attribution: 'Супутник Esri', maxZoom: 19 }
+    );
+
+    const osmLayer = L.tileLayer(
+      'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
+      { attribution: 'OpenStreetMap', maxZoom: 19 }
+    );
+
+    satelliteLayer.addTo(map);
+    kmlLayersGroup = L.layerGroup().addTo(map);
+
+    L.control.layers(
+      { "🛰 Супутник": satelliteLayer, "🗺 Карта": osmLayer },
+      { "📐 Контури полів (KML)": kmlLayersGroup }
+    ).addTo(map);
+
+    const tractorIcon = L.divIcon({
+      html: `<div style="font-size: 28px; filter: drop-shadow(0 2px 4px rgba(0,0,0,0.85)); transform: translate(-4px, -4px);">🚜</div>`,
+      className: '',
+      iconSize: [32, 32],
+      iconAnchor: [16, 16]
+    });
+
+    let tractorMarker = L.marker(defaultCenter, { icon: tractorIcon }).addTo(map);
+
+    let swathPolyline = L.polyline([], {
+      color: '#22c55e',
+      opacity: 0.45,
+      lineCap: 'butt',
+      lineJoin: 'round'
+    }).addTo(map);
+
+    let centerPolyline = L.polyline([], {
+      color: '#ffffff',
+      weight: 2,
+      opacity: 0.85
+    }).addTo(map);
+
+    function updateSwathPixelWidth() {
+      const center = map.getCenter();
+      const zoom = map.getZoom();
+      const metersPerPixel = 156543.03392 * Math.cos(center.lat * Math.PI / 180) / Math.pow(2, zoom);
+      const pixelWidth = Math.max(3, implementWidth / metersPerPixel);
+      swathPolyline.setStyle({ weight: pixelWidth });
+    }
+
+    map.on('zoomend moveend', updateSwathPixelWidth);
+    updateSwathPixelWidth();
+
+    // ==========================================
+    // 4. ПАРСИНГ ТА ВІДОБРАЖЕННЯ KML ПОЛІВ
+    // ==========================================
+    // Розрахунок геодезичної площі полігону (в гектарах) за координатами [lat, lng]
+    function calcPolygonAreaHa(latLngs) {
+      if (!latLngs || latLngs.length < 3) return 0;
+      const R = 6378137;
+      let area = 0;
+      const len = latLngs.length;
+      for (let i = 0; i < len; i++) {
+        const p1 = latLngs[i];
+        const p2 = latLngs[(i + 1) % len];
+        const lon1 = p1[1] * Math.PI / 180;
+        const lat1 = p1[0] * Math.PI / 180;
+        const lon2 = p2[1] * Math.PI / 180;
+        const lat2 = p2[0] * Math.PI / 180;
+        area += (lon2 - lon1) * (2 + Math.sin(lat1) + Math.sin(lat2));
+      }
+      area = Math.abs(area * R * R / 2.0);
+      return area / 10000; // м² у гектари
+    }
+
+    function parseCoordinatesString(coordStr) {
+      const points = [];
+      const tokens = coordStr.trim().split(/\s+/);
+      for (const token of tokens) {
+        const parts = token.split(',');
+        if (parts.length >= 2) {
+          const lng = parseFloat(parts[0]);
+          const lat = parseFloat(parts[1]);
+          if (!isNaN(lat) && !isNaN(lng)) {
+            points.push([lat, lng]);
+          }
+        }
+      }
+      return points;
+    }
+
+    function handleKmlUpload(event) {
+      const files = event.target.files;
+      if (!files || files.length === 0) return;
+
+      Array.from(files).forEach(file => {
+        const reader = new FileReader();
+        reader.onload = (e) => {
+          try {
+            const xmlText = e.target.result;
+            const parser = new DOMParser();
+            const xmlDoc = parser.parseFromString(xmlText, 'text/xml');
+            const placemarks = xmlDoc.getElementsByTagName('Placemark');
+            const defaultBaseName = file.name.replace(/\.(kml|xml)$/i, '');
+
+            let addedCount = 0;
+
+            if (placemarks.length > 0) {
+              Array.from(placemarks).forEach((pm, idx) => {
+                const nameEl = pm.getElementsByTagName('name')[0];
+                const pmName = (nameEl && nameEl.textContent.trim())
+                  ? nameEl.textContent.trim()
+                  : (placemarks.length > 1 ? `${defaultBaseName} #${idx + 1}` : defaultBaseName);
+
+                const polygons = pm.getElementsByTagName('Polygon');
+                const lineStrings = pm.getElementsByTagName('LineString');
+
+                if (polygons.length > 0) {
+                  Array.from(polygons).forEach(poly => {
+                    const coordEl = poly.getElementsByTagName('coordinates')[0];
+                    if (coordEl) {
+                      const coords = parseCoordinatesString(coordEl.textContent);
+                      if (coords.length >= 3) {
+                        const areaHa = calcPolygonAreaHa(coords);
+                        savedFields.push({
+                          id: 'kml_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+                          name: pmName,
+                          areaHa: areaHa,
+                          type: 'polygon',
+                          coords: coords
+                        });
+                        addedCount++;
+                      }
+                    }
+                  });
+                } else if (lineStrings.length > 0) {
+                  Array.from(lineStrings).forEach(ls => {
+                    const coordEl = ls.getElementsByTagName('coordinates')[0];
+                    if (coordEl) {
+                      const coords = parseCoordinatesString(coordEl.textContent);
+                      if (coords.length >= 2) {
+                        savedFields.push({
+                          id: 'kml_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+                          name: pmName + ' (Лінія)',
+                          areaHa: 0,
+                          type: 'line',
+                          coords: coords
+                        });
+                        addedCount++;
+                      }
+                    }
+                  });
+                }
+              });
+            }
+
+            if (addedCount === 0) {
+              alert(`У файлі "${file.name}" не знайдено коректних контурів або координат.`);
+            } else {
+              saveFieldsToStorage();
+              renderKmlFields(true);
+            }
+          } catch (err) {
+            alert('Помилка читання KML-файлу: ' + err.message);
+          }
+        };
+        reader.readAsText(file);
+      });
+
+      event.target.value = '';
+    }
+
+    function saveFieldsToStorage() {
+      try {
+        localStorage.setItem('agro_kml_fields', JSON.stringify(savedFields));
+      } catch (e) {
+        console.warn('Не вдалося зберегти великий KML у localStorage:', e);
+      }
+    }
+
+    function renderKmlFields(zoomToAll = false) {
+      kmlLayersGroup.clearLayers();
+      const listEl = document.getElementById('kmlFieldsList');
+      const hintEl = document.getElementById('kmlHint');
+      listEl.innerHTML = '';
+
+      let totalArea = 0;
+      const allBounds = [];
+
+      savedFields.forEach((field) => {
+        totalArea += field.areaHa || 0;
+
+        let layer;
+        if (field.type === 'polygon') {
+          layer = L.polygon(field.coords, {
+            color: '#facc15',
+            weight: 2.5,
+            fillColor: '#facc15',
+            fillOpacity: 0.14
+          });
+          const labelText = field.areaHa > 0 ? `${field.name} (${field.areaHa.toFixed(2)} га)` : field.name;
+          layer.bindTooltip(labelText, { permanent: false, direction: 'center', className: 'field-tooltip' });
+        } else {
+          layer = L.polyline(field.coords, {
+            color: '#38bdf8',
+            weight: 3,
+            dashArray: '6, 6'
+          });
+          layer.bindTooltip(field.name, { permanent: false, direction: 'center', className: 'field-tooltip' });
+        }
+
+        layer.addTo(kmlLayersGroup);
+        allBounds.push(layer.getBounds());
+
+        // Додаємо в список у бічній панелі
+        const item = document.createElement('div');
+        item.className = 'kml-item';
+        item.innerHTML = `
+          <div class="kml-item-info" onclick="focusOnField('${field.id}')">
+            <span class="kml-item-name">📐 ${escapeHtml(field.name)}</span>
+            <span class="kml-item-area">${field.type === 'polygon' ? 'Площа: ' + field.areaHa.toFixed(2) + ' га' : 'Напрямна лінія (А-Б)'}</span>
+          </div>
+          <button class="kml-del-btn" title="Видалити поле" onclick="deleteKmlField('${field.id}')">✕</button>
+        `;
+        listEl.appendChild(item);
+      });
+
+      document.getElementById('totalKmlAreaBadge').textContent = totalArea.toFixed(2) + ' га';
+      hintEl.style.display = savedFields.length > 0 ? 'none' : 'block';
+
+      if (zoomToAll && allBounds.length > 0) {
+        let combined = allBounds[0];
+        for (let i = 1; i < allBounds.length; i++) {
+          combined.extend(allBounds[i]);
+        }
+        map.fitBounds(combined, { padding: [30, 30] });
+      }
+    }
+
+    function focusOnField(id) {
+      const field = savedFields.find(f => f.id === id);
+      if (!field || !field.coords.length) return;
+      const bounds = L.latLngBounds(field.coords);
+      map.fitBounds(bounds, { padding: [30, 30] });
+    }
+
+    function deleteKmlField(id) {
+      savedFields = savedFields.filter(f => f.id !== id);
+      saveFieldsToStorage();
+      renderKmlFields(false);
+    }
+
+    function escapeHtml(str) {
+      return str.replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
+    }
+
+    // ==========================================
+    // 5. ПІДКЛЮЧЕННЯ ДО MQTT БРОКЕРА
+    // ==========================================
+    function setStatus(type, text) {
+      const badge = document.getElementById('connStatus');
+      badge.className = 'status-badge ' + (type === 'online' ? 'status-online' : type === 'demo' ? 'status-demo' : '');
+      document.getElementById('connText').textContent = text;
+    }
+
+    function connectMqtt() {
+      if (mqttClient) {
+        try { mqttClient.end(true); } catch (e) {}
+      }
+
+      setStatus('', 'Підключення до мережі...');
+      const clientId = 'agrogps_' + Math.random().toString(16).slice(2, 10);
+
+      mqttClient = mqtt.connect(BROKER_URL, {
+        clientId: clientId,
+        clean: true,
+        connectTimeout: 5000,
+        reconnectPeriod: 3000
+      });
+
+      mqttClient.on('connect', () => {
+        isMqttConnected = true;
+        setStatus('online', 'Онлайн (' + currentChannel + ')');
+        const topic = 'agrogps/live/' + currentChannel;
+        mqttClient.subscribe(topic);
+      });
+
+      mqttClient.on('reconnect', () => {
+        setStatus('', 'Перепідключення...');
+      });
+
+      mqttClient.on('error', () => {
+        isMqttConnected = false;
+        setStatus('', 'Помилка мережі');
+      });
+
+      mqttClient.on('message', (topic, message) => {
+        if (currentMode === 'tractor' && watchId !== null) return;
+
+        try {
+          const data = JSON.parse(message.toString());
+          if (data.action === 'reset') {
+            clearLocalTrack();
+            return;
+          }
+          if (data.width && data.width !== implementWidth) {
+            updateWidth(data.width, false);
+          }
+          if (data.lat && data.lng) {
+            processNewPoint(data, false);
+          }
+        } catch (e) {}
+      });
+    }
+
+    function applyChannel() {
+      const val = document.getElementById('channelInput').value.trim();
+      if (!val) {
+        alert('Введіть назву каналу (латиницею або цифрами).');
+        return;
+      }
+      currentChannel = val;
+      localStorage.setItem('agro_mqtt_channel', currentChannel);
+      clearLocalTrack();
+      connectMqtt();
+    }
+
+    // ==========================================
+    // 6. КЕРУВАННЯ РЕЖИМАМИ ТА ШИРИНОЮ ЗАХВАТУ
+    // ==========================================
+    function switchMode(mode) {
+      currentMode = mode;
+      document.getElementById('tabDispatcher').classList.toggle('active', mode === 'dispatcher');
+      document.getElementById('tabTractor').classList.toggle('active', mode === 'tractor');
+      document.getElementById('tractorControls').style.display = mode === 'tractor' ? 'block' : 'none';
+      document.getElementById('dispatcherControls').style.display = mode === 'dispatcher' ? 'block' : 'none';
+    }
+
+    function updateWidth(val, broadcast = true) {
+      let num = parseFloat(val);
+      if (isNaN(num)) return;
+      if (num < 1) num = 1;
+      if (num > 30) num = 30;
+      implementWidth = num;
+
+      document.getElementById('widthSlider').value = num;
+      document.getElementById('widthInput').value = num;
+
+      updateSwathPixelWidth();
+      recalculateStats();
+
+      if (broadcast && isMqttConnected && mqttClient && trackPoints.length > 0) {
+        const last = trackPoints[trackPoints.length - 1];
+        publishPoint({ ...last, width: implementWidth });
+      }
+    }
+
+    function calcDistanceMeters(lat1, lon1, lat2, lon2) {
+      const R = 6371000;
+      const dLat = (lat2 - lat1) * Math.PI / 180;
+      const dLon = (lon2 - lon1) * Math.PI / 180;
+      const a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+        Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) *
+        Math.sin(dLon / 2) * Math.sin(dLon / 2);
+      return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+    }
+
+    function recalculateStats() {
+      let dist = 0;
+      for (let i = 1; i < trackPoints.length; i++) {
+        dist += calcDistanceMeters(
+          trackPoints[i - 1].lat, trackPoints[i - 1].lng,
+          trackPoints[i].lat, trackPoints[i].lng
+        );
+      }
+      totalDistanceMeters = dist;
+      const areaHa = (totalDistanceMeters * implementWidth) / 10000;
+
+      document.getElementById('valDist').textContent = (totalDistanceMeters / 1000).toFixed(2);
+      document.getElementById('valArea').textContent = areaHa.toFixed(2);
+    }
+
+    // ==========================================
+    // 7. ОБРОБКА ТА ВІДПРАВКА GPS-ТОЧКИ
+    // ==========================================
+    function publishPoint(payload) {
+      if (!isMqttConnected || !mqttClient) return;
+      const topic = 'agrogps/live/' + currentChannel;
+      mqttClient.publish(topic, JSON.stringify(payload), { qos: 0, retain: true });
+    }
+
+    function processNewPoint(point, sendToCloud = false) {
+      if (trackPoints.length > 0) {
+        const last = trackPoints[trackPoints.length - 1];
+        const step = calcDistanceMeters(last.lat, last.lng, point.lat, point.lng);
+        if (step < 0.8 && (point.speed || 0) < 0.5) {
+          updateTelemetryUI(point);
+          return;
+        }
+      }
+
+      trackPoints.push(point);
+      const latLngs = trackPoints.map(p => [p.lat, p.lng]);
+
+      swathPolyline.setLatLngs(latLngs);
+      centerPolyline.setLatLngs(latLngs);
+      tractorMarker.setLatLng([point.lat, point.lng]);
+
+      if (trackPoints.length === 1) {
+        map.setView([point.lat, point.lng], 17);
+      }
+
+      updateSwathPixelWidth();
+      recalculateStats();
+      updateTelemetryUI(point);
+
+      if (sendToCloud) {
+        const name = document.getElementById('tractorName').value || 'Трактор';
+        publishPoint({
+          ...point,
+          name: name,
+          width: implementWidth
+        });
+      }
+    }
+
+    function updateTelemetryUI(point) {
+      document.getElementById('valSpeed').textContent = (point.speed || 0).toFixed(1);
+      document.getElementById('valAcc').textContent = point.acc ? Math.round(point.acc) : '—';
+      const timeStr = new Date(point.time).toLocaleTimeString('uk-UA');
+      const label = point.name ? `[${point.name}] ` : '';
+      document.getElementById('lastUpdateText').textContent =
+        `${label}Оновлено: ${timeStr} | ${point.lat.toFixed(5)}, ${point.lng.toFixed(5)}`;
+    }
+
+    // ==========================================
+    // 8. ВБУДОВАНИЙ GPS ПЛАНШЕТА
+    // ==========================================
+    async function toggleGpsTracking() {
+      const btn = document.getElementById('btnToggleGps');
+
+      if (watchId !== null) {
+        navigator.geolocation.clearWatch(watchId);
+        watchId = null;
+        btn.textContent = '▶ Почати передачу GPS';
+        btn.className = 'btn btn-start';
+        if (wakeLock) { wakeLock.release(); wakeLock = null; }
+        return;
+      }
+
+      if (!('geolocation' in navigator)) {
+        alert('Ваш браузер або пристрій не підтримує геолокацію.');
+        return;
+      }
+
+      try {
+        if ('wakeLock' in navigator) {
+          wakeLock = await navigator.wakeLock.request('screen');
+        }
+      } catch (e) {}
+
+      btn.textContent = '⏹ Зупинити передачу GPS';
+      btn.className = 'btn btn-stop';
+
+      watchId = navigator.geolocation.watchPosition(
+        (pos) => {
+          const speedKmh = pos.coords.speed !== null ? pos.coords.speed * 3.6 : 0;
+          const point = {
+            lat: pos.coords.latitude,
+            lng: pos.coords.longitude,
+            speed: speedKmh,
+            acc: pos.coords.accuracy,
+            time: pos.timestamp || Date.now()
+          };
+          processNewPoint(point, true);
+        },
+        (err) => {
+          alert('Помилка GPS: ' + err.message + '. Перевірте, чи сайт відкрито через https:// та чи увімкнена геолокація на планшеті.');
+        },
+        {
+          enableHighAccuracy: true,
+          maximumAge: 1000,
+          timeout: 10000
+        }
+      );
+    }
+
+    // ==========================================
+    // 9. СИМУЛЯЦІЯ ТА ДОПОМІЖНІ КНОПКИ
+    // ==========================================
+    function toggleSimulation() {
+      const btn = document.getElementById('btnSim');
+      if (simInterval) {
+        clearInterval(simInterval);
+        simInterval = null;
+        btn.textContent = '🧪 Запустити тест руху по полю';
+        if (isMqttConnected) setStatus('online', 'Онлайн (' + currentChannel + ')');
+        return;
+      }
+
+      clearLocalTrack();
+      btn.textContent = '⏹ Зупинити тест';
+      setStatus('demo', 'Тест (трансляція в канал)');
+
+      // Якщо завантажене KML поле — запускаємо тест всередині нього
+      let startPoint = defaultCenter;
+      if (savedFields.length > 0 && savedFields[0].coords.length > 0) {
+        const bounds = L.latLngBounds(savedFields[0].coords);
+        const c = bounds.getCenter();
+        startPoint = [c.lat, c.lng];
+      }
+
+      let lat = startPoint[0];
+      let lng = startPoint[1];
+      let stepCount = 0;
+      let direction = 1;
+
+      simInterval = setInterval(() => {
+        stepCount++;
+        if (stepCount % 25 === 0) {
+          direction *= -1;
+          const degOffset = implementWidth / (111320 * Math.cos(lat * Math.PI / 180));
+          lng += degOffset;
+        } else {
+          lat += direction * 0.00009;
+        }
+
+        processNewPoint({
+          lat: lat,
+          lng: lng,
+          speed: 9.4 + (Math.random() * 0.8 - 0.4),
+          acc: 3,
+          time: Date.now(),
+          name: 'Тест-Трактор'
+        }, true);
+      }, 900);
+    }
+
+    function centerOnTractor() {
+      const pos = tractorMarker.getLatLng();
+      map.setView(pos, 17);
+    }
+
+    function clearLocalTrack() {
+      trackPoints = [];
+      totalDistanceMeters = 0;
+      swathPolyline.setLatLngs([]);
+      centerPolyline.setLatLngs([]);
+      document.getElementById('valDist').textContent = '0.00';
+      document.getElementById('valArea').textContent = '0.00';
+      document.getElementById('valSpeed').textContent = '0.0';
+    }
+
+    function resetTrack() {
+      clearLocalTrack();
+      publishPoint({ action: 'reset', time: Date.now() });
+    }
+
+    function exportReport() {
+      if (trackPoints.length === 0) {
+        alert('Немає даних треку для експорту.');
+        return;
+      }
+      const areaHa = ((totalDistanceMeters * implementWidth) / 10000).toFixed(2);
+      const distKm = (totalDistanceMeters / 1000).toFixed(2);
+
+      let csv = '\uFEFFЧас;Широта;Довгота;Швидкість (км/год);Ширина захвату (м);Пройдено (км);Площа (га)\n';
+      trackPoints.forEach((p, idx) => {
+        const t = new Date(p.time).toLocaleString('uk-UA');
+        const summary = idx === trackPoints.length - 1 ? `;${implementWidth};${distKm};${areaHa}` : ';;;';
+        csv += `${t};${p.lat};${p.lng};${(p.speed || 0).toFixed(1)}${summary}\n`;
+      });
+
+      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(blob);
+      link.download = `Zvit_Traktor_${new Date().toISOString().slice(0, 10)}.csv`;
+      link.click();
+    }
+
+    window.addEventListener('DOMContentLoaded', () => {
+      document.getElementById('channelInput').value = currentChannel;
+      try {
+        const storedFields = localStorage.getItem('agro_kml_fields');
+        if (storedFields) {
+          savedFields = JSON.parse(storedFields);
+          renderKmlFields(savedFields.length > 0);
+        }
+      } catch (e) {}
+      connectMqtt();
+    });
+  </script>
+</body>
+</html>
